@@ -1,0 +1,17 @@
+name = "retro-chess"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Der Durable Object haelt jeweils genau eine Partie im Speicher:
+# Brettstellung, Uhren, wer welche Farbe hat, wer gerade verbunden ist.
+[[durable_objects.bindings]]
+name = "GAME"
+class_name = "GameRoom"
+
+# SQLite-Backend ist auf dem kostenlosen Plan Pflicht.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"]
+
+[observability]
+enabled = true
