@@ -1,8 +1,6 @@
 node_modules/
-.wrangler/
-.dev.vars
 *.log
 
-# Reste aus der Umstrukturierung -- kannst du im Explorer loeschen
+# Reste des Umbaus -- kannst du im Explorer loeschen
 _to_delete/
 web/

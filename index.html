@@ -316,13 +316,9 @@ import { Chess } from './vendor/chess.js';
    1. Konfiguration
    ===================================================================== */
 
-// Adresse deines Cloudflare Workers. Nach dem Deploy hier eintragen --
-// oder zum Testen ?api=http://127.0.0.1:8787 an die URL haengen.
-const DEFAULT_API = 'https://retro-chess.DEIN-SUBDOMAIN.workers.dev';
-
+// Nichts einzutragen: das Spiel kommt ohne Backend aus. Zum Testen lassen
+// sich Relays und Broker per ?relay= / ?broker= / ?fallback= ueberschreiben.
 const qs = new URLSearchParams(location.search);
-const API = (qs.get('api') || localStorage.getItem('rc.api') || DEFAULT_API).replace(/\/$/, '');
-if (qs.get('api')) localStorage.setItem('rc.api', qs.get('api'));
 
 const PIECE_NAME = { p:'Bauer', n:'Springer', b:'Läufer', r:'Turm', q:'Dame', k:'König' };
 const PIECE_VAL  = { p:1, n:3, b:3, r:5, q:9, k:0 };
@@ -456,7 +452,7 @@ const S = {
   untimed: true,
   clock: null,           // { w, b, inc, initial, turnStart }
   serverOffset: 0,
-  ws: null, room: null, rtt: null,
+  room: null, secret: null, rtt: null,
   playerId: null,
   tips: true, sound: true, arrow: true,
   cpuLevel: 8,
@@ -984,63 +980,500 @@ async function cpuMove() {
 }
 
 /* =====================================================================
-   10. Online: Verbindung zum Cloudflare Worker
+   10. Online ohne Server: direkt zwischen den Browsern
+   ---------------------------------------------------------------------
+   Kein Backend, kein Konto, nichts zu deployen. Zwei Wege, in dieser
+   Reihenfolge:
+
+     1. Trystero verabredet ueber oeffentliche Nostr-Relays eine direkte
+        WebRTC-Verbindung. Danach laufen die Zuege von Geraet zu Geraet,
+        ueber niemandes Server.
+     2. Kommt die binnen FALLBACK_MS nicht zustande -- symmetrisches NAT,
+        strenge Mobilfunknetze --, schaltet das Spiel auf ein oeffentliches
+        MQTT-Relay um. Ein Halbzug sind rund 40 Byte; das faellt nicht auf.
+        Der Broker sieht dabei nur Kauderwelsch: die Nutzlast ist mit
+        AES-GCM verschluesselt, der Schluessel steht hinter dem # im Link
+        und wird darum nie an irgendeinen Server geschickt.
+
+   Die Spielleitung -- Regeln, Uhr, Remis, Revanche -- sitzt im Browser
+   des Hosts, Klasse GameRoom. Das Nachrichtenprotokoll ist unveraendert
+   geblieben; getauscht wurde nur der Weg, den die Nachrichten nehmen.
    ===================================================================== */
 
-const API_OK = !/DEIN-SUBDOMAIN/.test(API);
-let pingTimer = null, retryDelay = 1000;
+const NOSTR_RELAYS = qs.get('relay')
+  ? qs.get('relay').split(',')
+  : ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.nostr.band', 'wss://relay.primal.net'];
+
+const MQTT_BROKERS = qs.get('broker')
+  ? qs.get('broker').split(',')
+  : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+
+const APP_ID      = 'retro-chess-rpi5';
+const FALLBACK_MS = Number(qs.get('fallback')) || 9000;
+const CODE_ALPHA  = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // ohne I, O, 0, 1
+
+function randomStr(n) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return [...a].map(b => CODE_ALPHA[b % CODE_ALPHA.length]).join('');
+}
+const clampNum = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+/* --- Verschluesselung fuers Relay ------------------------------------ */
+
+async function sha256(text) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+}
+async function relayKey(secret) {
+  return crypto.subtle.importKey('raw', await sha256(APP_ID + '/key/' + secret),
+                                 { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+async function relayTopic(secret) {
+  // Das Thema leitet sich aus dem Geheimnis ab, nicht aus dem Raumcode --
+  // wer nur den Code kennt, findet den Kanal nicht.
+  return [...(await sha256(APP_ID + '/topic/' + secret))].slice(0, 10)
+    .map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function seal(key, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key,
+                            new TextEncoder().encode(JSON.stringify(obj))));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv); out.set(ct, iv.length);
+  return btoa(String.fromCharCode(...out));
+}
+async function unseal(key, b64) {
+  const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const pt  = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+/* --- Transport -------------------------------------------------------- */
+
+const Net = {
+  code: null, secret: null, isHost: false, onMessage: null,
+  tr: null, trSend: null, selfId: null,
+  peers: new Set(),          // direkt verbundene Trystero-Gegenstellen
+  mqtt: null, relayPeers: new Set(), key: null, topic: null,
+  path: 'aus',               // aus | direkt | relay
+  fallbackTimer: null, pingTimer: null,
+};
+
+function setPath(p) {
+  if (Net.path === p) return;
+  Net.path = p;
+  const el = $('s-conn');
+  if (p === 'direkt')     el.innerHTML = 'verbindung: <b>direkt</b>';
+  else if (p === 'relay') el.innerHTML = '<span class="warn">verbindung: relay</span>';
+  else                    el.innerHTML = '<span class="bad">verbindung: weg</span>';
+}
+
+async function netOpen({ code, secret, isHost, onMessage }) {
+  netClose();
+  Object.assign(Net, { code, secret, isHost, onMessage,
+                       peers: new Set(), relayPeers: new Set(), path: 'aus' });
+  Net.key   = await relayKey(secret);
+  Net.topic = await relayTopic(secret);
+  $('s-conn').innerHTML = '<span class="warn">verbindung: suche gegner…</span>';
+
+  // Browser ohne WebRTC -- abgeschaltet, Unternehmensrichtlinie, altes
+  // Geraet -- duerfen hier nicht scheitern, sondern nehmen gleich das Relay.
+  let joinRoom, selfId;
+  try {
+    ({ joinRoom, selfId } = await import('./vendor/trystero.js'));
+    if (typeof RTCPeerConnection === 'undefined') throw new Error('kein WebRTC');
+    new RTCPeerConnection().close();
+  } catch (e) {
+    log('Direktverbindung nicht moeglich (' + e.message + ') – nehme gleich das Relay.', 'y');
+    await startRelay();
+    return;
+  }
+  Net.selfId = selfId;
+  // Das Passwort verschluesselt schon die Kontaktaufnahme ueber die Relays.
+  let tr;
+  try {
+    tr = joinRoom({
+      appId: APP_ID,
+      password: secret,
+      relayConfig: { urls: NOSTR_RELAYS, redundancy: Math.min(4, NOSTR_RELAYS.length) },
+    }, code);
+  } catch (e) {
+    log('Kontaktaufnahme gescheitert (' + e.message + ') – nehme das Relay.', 'y');
+    await startRelay();
+    return;
+  }
+  Net.tr = tr;
+
+  // Trystero 0.25: makeAction liefert ein Objekt, die Peer-Ereignisse sind
+  // Eigenschaften, und das Ziel steckt in den Sendeoptionen.
+  const action = tr.makeAction('rc');
+  Net.trSend = (msg, target) => action.send(msg, target ? { target } : undefined);
+  action.onMessage = (data, ctx) => Net.onMessage && Net.onMessage(ctx.peerId, data);
+
+  tr.onPeerJoin = (peer => {
+    Net.peers.add(peer);
+    clearTimeout(Net.fallbackTimer);
+    setPath('direkt');
+    log('Direkte Verbindung steht.', 'g');
+    if (Net.isHost) return;
+    netSend({ t: 'join', playerId: S.playerId });
+    startPing();
+  });
+
+  tr.onPeerLeave = (peer => {
+    Net.peers.delete(peer);
+    if (Net.isHost && Room) Room.dropConn(peer);
+    if (!Net.peers.size && !Net.relayPeers.size) setPath('aus');
+  });
+
+  // Reissleine: ohne Direktverbindung nach FALLBACK_MS kommt das Relay dazu.
+  clearTimeout(Net.fallbackTimer);
+  Net.fallbackTimer = setTimeout(() => { if (!Net.peers.size) startRelay(); }, FALLBACK_MS);
+}
+
+function netClose() {
+  clearTimeout(Net.fallbackTimer); clearInterval(Net.pingTimer);
+  try { Net.tr && Net.tr.leave(); } catch {}
+  try { Net.mqtt && Net.mqtt.end(true); } catch {}
+  Object.assign(Net, { tr: null, trSend: null, mqtt: null,
+                       peers: new Set(), relayPeers: new Set(), path: 'aus' });
+}
+
+function netSend(msg, target) {
+  if (target && target.startsWith('relay:')) { relayPublish(msg, target); return true; }
+  if (Net.peers.size) {
+    Net.trSend(msg, target && Net.peers.has(target) ? target : undefined);
+    return true;
+  }
+  if (Net.mqtt) { relayPublish(msg, target); return true; }
+  return false;
+}
+
+function startPing() {
+  clearInterval(Net.pingTimer);
+  const beat = () => netSend({ t: 'ping', ts: Date.now() });
+  Net.pingTimer = setInterval(beat, 4000);
+  beat();
+}
+
+/* --- Relay-Rueckfall: oeffentlicher MQTT-Broker ----------------------- */
+
+async function startRelay() {
+  if (Net.mqtt) return;
+  log('Direktverbindung kam nicht zustande – schalte auf Relay um.', 'y');
+  $('s-conn').innerHTML = '<span class="warn">verbindung: relay…</span>';
+  let mqtt;
+  try {
+    mqtt = (await import('./vendor/mqtt.js')).default;
+  } catch (e) {
+    log('Relay nicht ladbar: ' + e.message, 'r');
+    return;
+  }
+  const cl = mqtt.connect(MQTT_BROKERS[0], {
+    clientId: 'rc_' + randomStr(12), reconnectPeriod: 4000, connectTimeout: 8000, clean: true,
+  });
+  Net.mqtt = cl;
+
+  cl.on('connect', () => {
+    cl.subscribe('rc/' + Net.topic, { qos: 0 }, () => {
+      setPath('relay');
+      if (Net.isHost) relayPublish({ t: 'hostHere' });
+      else { netSend({ t: 'join', playerId: S.playerId }); startPing(); }
+    });
+  });
+
+  cl.on('message', async (_topic, payload) => {
+    let env;
+    try { env = await unseal(Net.key, payload.toString()); } catch { return; }   // fremd oder kaputt
+    if (!env || env.from === S.playerId) return;              // eigenes Echo
+    if (env.to && env.to !== S.playerId) return;              // nicht fuer uns
+    const addr = 'relay:' + env.from;
+    Net.relayPeers.add(addr);
+    if (env.msg && env.msg.t === 'hostHere') {                 // Host meldet sich
+      if (!Net.isHost) { netSend({ t: 'join', playerId: S.playerId }); startPing(); }
+      return;
+    }
+    Net.onMessage && Net.onMessage(addr, env.msg);
+  });
+
+  cl.on('error', e => log('Relay: ' + (e && e.message ? e.message : 'Fehler'), 'r'));
+}
+
+async function relayPublish(msg, target) {
+  if (!Net.mqtt) return;
+  const to = target && target.startsWith('relay:') ? target.slice(6) : null;
+  try {
+    Net.mqtt.publish('rc/' + Net.topic, await seal(Net.key, { from: S.playerId, to, msg }), { qos: 0 });
+  } catch {}
+}
+
+/* --- Was der Client an die Spielleitung schickt ----------------------- */
+
+let Room = null;      // nur im Host-Browser gesetzt
 
 function send(obj) {
-  if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(obj));
+  if (S.mode !== 'online') return;
+  if (Net.isHost) { if (Room) Room.handle('self', obj); return; }
+  if (!netSend(obj)) log('Noch keine Verbindung – nicht abgeschickt.', 'y');
 }
 
-async function createRoom({ minutes, increment, hostColor }) {
-  const res = await fetch(API + '/api/new', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ minutes, increment, hostColor }),
-  });
-  if (!res.ok) throw new Error('Server antwortet mit ' + res.status);
-  return res.json();
+// Zustellung vom Host an eine Gegenstelle. '*' heisst: an alle, inklusive
+// dem Host selbst, der ja auch mitspielt.
+function hostDeliver(target, msg) {
+  if (target === '*') {
+    handleServer(msg);
+    for (const p of Net.peers) Net.trSend(msg, p);
+    if (Net.relayPeers.size) relayPublish(msg);
+    return;
+  }
+  if (target === 'self') { handleServer(msg); return; }
+  if (target.startsWith('relay:')) { relayPublish(msg, target); return; }
+  if (Net.peers.has(target)) Net.trSend(msg, target);
 }
 
-function joinRoom(code) {
-  S.mode = 'online'; S.room = code; S.status = 'waiting';
-  location.hash = code;
+/* --- Ein- und Ausstieg ------------------------------------------------ */
+
+function setHash(code, secret) {
+  history.replaceState(null, '', location.pathname + location.search + '#' + code + '-' + secret);
+}
+
+async function startOnline({ minutes, increment, hostColor }) {
+  const code = randomStr(5), secret = randomStr(14);
+  S.mode = 'online'; S.room = code; S.secret = secret; S.status = 'waiting';
+  Room = new GameRoom(freshRoomState({ code, minutes, increment, hostColor }), hostDeliver);
+  setHash(code, secret);
   $('s-room').textContent = 'raum: ' + code;
-  connect();
+  S.rtt = 0; $('s-rtt').textContent = '0 ms';
+  await netOpen({ code, secret, isHost: true, onMessage: (from, msg) => Room && Room.handle(from, msg) });
+  send({ t: 'join', playerId: S.playerId });     // der Host setzt sich selbst
+  return code;
 }
 
-function connect() {
-  if (S.ws) { try { S.ws.close(); } catch {} }
-  const url = API.replace(/^http/, 'ws') + '/api/ws?room=' + S.room;
-  $('s-conn').innerHTML = '<span class="warn">verbindung: baue auf…</span>';
-  const ws = new WebSocket(url);
-  S.ws = ws;
+async function joinOnline(code, secret) {
+  S.mode = 'online'; S.room = code; S.secret = secret; S.status = 'waiting'; Room = null;
+  setHash(code, secret);
+  $('s-room').textContent = 'raum: ' + code;
+  await netOpen({ code, secret, isHost: false, onMessage: (_from, msg) => handleServer(msg) });
+}
 
-  ws.onopen = () => {
-    retryDelay = 1000;
-    $('s-conn').innerHTML = 'verbindung: <b>steht</b>';
-    send({ t: 'join', playerId: S.playerId });
-    clearInterval(pingTimer);
-    pingTimer = setInterval(() => send({ t: 'ping', ts: Date.now() }), 4000);
-    send({ t: 'ping', ts: Date.now() });
+/* =====================================================================
+   10b. Die Spielleitung -- laeuft im Browser des Hosts
+   ===================================================================== */
+
+function freshRoomState({ code, minutes, increment, hostColor }) {
+  const m   = clampNum(Number(minutes) || 0, 0, 180);
+  const inc = clampNum(Number(increment) || 0, 0, 60);
+  const hc  = hostColor === 'b' ? 'b'
+            : hostColor === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : 'w';
+  return {
+    code, createdAt: Date.now(),
+    fen: new Chess().fen(), moves: [],
+    status: 'waiting', result: null, reason: null,
+    hostColor: hc, seats: { w: null, b: null },
+    untimed: m === 0,
+    clock: { initial: m * 60000, w: m * 60000, b: m * 60000, inc: inc * 1000, turnStart: null },
+    drawOfferBy: null, rematchBy: null,
   };
+}
 
-  ws.onmessage = (ev) => {
-    let m; try { m = JSON.parse(ev.data); } catch { return; }
-    handleServer(m);
-  };
+class GameRoom {
+  constructor(state, deliver) {
+    this.s = state;
+    this.deliver = deliver;
+    this.conns = new Map();      // Transportadresse -> { playerId, color }
+    this.game = null;
+    this.flagTimer = null;
+  }
 
-  ws.onclose = () => {
-    clearInterval(pingTimer);
-    $('s-conn').innerHTML = '<span class="bad">verbindung: weg</span>';
-    if (S.mode === 'online' && S.status !== 'over') {
-      log(`Verbindung verloren, neuer Versuch in ${Math.round(retryDelay/1000)} s`, 'y');
-      setTimeout(connect, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 15000);
+  chess() {
+    if (!this.game || this.game.fen() !== this.s.fen) this.game = new Chess(this.s.fen);
+    return this.game;
+  }
+  save() { try { localStorage.setItem('rc.room', JSON.stringify(this.s)); } catch {} }
+  colorOf(who) { const c = this.conns.get(who); return c ? c.color : null; }
+
+  handle(who, m) {
+    if (!m || typeof m.t !== 'string') return;
+    switch (m.t) {
+      case 'join':    return this.onJoin(who, m);
+      case 'move':    return this.onMove(who, m);
+      case 'resign':  return this.onResign(who);
+      case 'draw':    return this.onDraw(who, m);
+      case 'rematch': return this.onRematch(who);
+      case 'ping':    return this.deliver(who, { t: 'pong', ts: m.ts, now: Date.now() });
     }
-  };
-  ws.onerror = () => {};
+  }
+
+  onJoin(who, m) {
+    const s = this.s;
+    const pid = String(m.playerId || '').slice(0, 64);
+    if (!pid) return this.deliver(who, { t: 'error', error: 'bad_player' });
+
+    // Bekannter Spieler bekommt seinen Platz zurueck -- Reconnect nach
+    // geschlossenem Tab oder Funkloch.
+    let color = null;
+    if (s.seats.w === pid) color = 'w';
+    else if (s.seats.b === pid) color = 'b';
+    else if (!s.seats[s.hostColor]) color = s.hostColor;
+    else if (!s.seats[other(s.hostColor)]) color = other(s.hostColor);
+    if (!color) return this.deliver(who, { t: 'full' });
+
+    s.seats[color] = pid;
+    for (const [addr, c] of this.conns) if (c.playerId === pid && addr !== who) this.conns.delete(addr);
+    this.conns.set(who, { playerId: pid, color });
+
+    if (s.status === 'waiting' && s.seats.w && s.seats.b) {
+      s.status = 'playing';
+      // Uhr startet, sobald beide sitzen -- nicht erst beim ersten Zug.
+      if (!s.untimed) s.clock.turnStart = Date.now();
+      this.armFlag();
+    }
+    this.save();
+    this.deliver(who, { t: 'welcome', color, ...this.snapshot() });
+    this.broadcastPresence();
+  }
+
+  dropConn(who) { if (this.conns.delete(who)) this.broadcastPresence(); }
+
+  onMove(who, m) {
+    const s = this.s, color = this.colorOf(who);
+    if (!color) return;
+    if (s.status !== 'playing') return this.deliver(who, { t: 'error', error: 'not_playing' });
+
+    const game = this.chess();
+    if (game.turn() !== color) return this.deliver(who, { t: 'reject', fen: s.fen, error: 'not_your_turn' });
+
+    let move = null;
+    try { move = game.move({ from: m.from, to: m.to, promotion: m.promotion || 'q' }); } catch { move = null; }
+    if (!move) return this.deliver(who, { t: 'reject', fen: s.fen, error: 'illegal' });
+
+    const now = Date.now();
+    let spent = 0;
+    if (!s.untimed) {
+      if (s.clock.turnStart != null) {
+        spent = now - s.clock.turnStart;
+        s.clock[color] -= spent;
+        if (s.clock[color] <= 0) { s.clock[color] = 0; return this.endGame(color === 'w' ? '0-1' : '1-0', 'time'); }
+      }
+      s.clock[color] += s.clock.inc;
+      s.clock.turnStart = now;
+    }
+
+    s.fen = game.fen();
+    s.moves.push({ san: move.san, from: move.from, to: move.to, ms: spent });
+    s.drawOfferBy = null;
+
+    if (game.isCheckmate())            return this.endGame(color === 'w' ? '1-0' : '0-1', 'mate');
+    if (game.isStalemate())            return this.endGame('1/2-1/2', 'stalemate');
+    if (game.isInsufficientMaterial()) return this.endGame('1/2-1/2', 'material');
+    if (game.isThreefoldRepetition())  return this.endGame('1/2-1/2', 'repetition');
+    if (game.isDraw())                 return this.endGame('1/2-1/2', 'fifty');
+
+    this.save();
+    this.armFlag();
+    this.deliver('*', { t: 'move', move: s.moves[s.moves.length - 1], ...this.snapshot() });
+  }
+
+  onResign(who) {
+    const color = this.colorOf(who);
+    if (!color || this.s.status !== 'playing') return;
+    this.endGame(color === 'w' ? '0-1' : '1-0', 'resign');
+  }
+
+  onDraw(who, m) {
+    const s = this.s, color = this.colorOf(who);
+    if (!color || s.status !== 'playing') return;
+    if (m.accept && s.drawOfferBy && s.drawOfferBy !== color) return this.endGame('1/2-1/2', 'agreement');
+    if (m.decline) { s.drawOfferBy = null; this.save(); return this.deliver('*', { t: 'drawOffer', by: null }); }
+    s.drawOfferBy = color;
+    this.save();
+    this.deliver('*', { t: 'drawOffer', by: color });
+  }
+
+  onRematch(who) {
+    const s = this.s, color = this.colorOf(who);
+    if (!color || s.status !== 'over') return;
+
+    if (s.rematchBy && s.rematchBy !== color) {
+      const perSide = s.clock.initial ?? 5 * 60000;
+      const seatW = s.seats.w, seatB = s.seats.b;
+      s.seats.w = seatB; s.seats.b = seatW;      // Farben tauschen
+      s.fen = new Chess().fen(); s.moves = [];
+      s.status = 'playing'; s.result = null; s.reason = null;
+      s.rematchBy = null; s.drawOfferBy = null;
+      s.clock.w = perSide; s.clock.b = perSide;
+      s.clock.turnStart = s.untimed ? null : Date.now();
+      this.game = null;
+      this.save();
+
+      // Jeder haengt noch an seiner alten Farbe -- neu zustellen.
+      const snap = this.snapshot();
+      for (const [addr, c] of this.conns) {
+        const nc = s.seats.w === c.playerId ? 'w' : s.seats.b === c.playerId ? 'b' : null;
+        if (!nc) continue;
+        c.color = nc;
+        this.deliver(addr, { t: 'restart', color: nc, ...snap });
+      }
+      this.armFlag();
+      return;
+    }
+    s.rematchBy = color;
+    this.save();
+    this.deliver('*', { t: 'rematchOffer', by: color });
+  }
+
+  /* --- Uhr ------------------------------------------------------------ */
+
+  armFlag() {
+    clearTimeout(this.flagTimer);
+    const s = this.s;
+    if (s.untimed || s.status !== 'playing' || s.clock.turnStart == null) return;
+    const turn = this.chess().turn();
+    const left = s.clock[turn] - (Date.now() - s.clock.turnStart);
+    this.flagTimer = setTimeout(() => this.checkFlag(), Math.max(200, left + 200));
+  }
+
+  checkFlag() {
+    const s = this.s;
+    if (s.untimed || s.status !== 'playing' || s.clock.turnStart == null) return;
+    const turn = this.chess().turn();
+    if (s.clock[turn] - (Date.now() - s.clock.turnStart) <= 0) {
+      s.clock[turn] = 0;
+      this.endGame(turn === 'w' ? '0-1' : '1-0', 'time');
+    } else this.armFlag();
+  }
+
+  endGame(result, reason) {
+    const s = this.s;
+    clearTimeout(this.flagTimer);
+    s.status = 'over'; s.result = result; s.reason = reason; s.clock.turnStart = null;
+    this.save();
+    this.deliver('*', { t: 'over', result, reason, ...this.snapshot() });
+  }
+
+  /* --- Versand -------------------------------------------------------- */
+
+  snapshot() {
+    const s = this.s, game = this.chess();
+    return {
+      room: s.code, fen: s.fen, turn: game.turn(), moves: s.moves,
+      status: s.status, result: s.result, reason: s.reason, check: game.inCheck(),
+      untimed: s.untimed,
+      clock: { w: s.clock.w, b: s.clock.b, inc: s.clock.inc,
+               initial: s.clock.initial, turnStart: s.clock.turnStart },
+      drawOfferBy: s.drawOfferBy, now: Date.now(), present: this.presence(),
+    };
+  }
+
+  presence() {
+    const out = { w: false, b: false };
+    for (const c of this.conns.values()) if (c.color) out[c.color] = true;
+    return out;
+  }
+
+  broadcastPresence() {
+    this.deliver('*', { t: 'presence', present: this.presence(), status: this.s.status });
+  }
 }
 
 function handleServer(m) {
@@ -1206,8 +1639,7 @@ setInterval(() => {
    ===================================================================== */
 
 function openSetup() {
-  $('setup-note').innerHTML = API_OK ? '' :
-    '<span style="color:var(--red)">Kein Worker eingetragen – online geht erst, wenn du DEFAULT_API in index.html gesetzt hast. Lokal und gegen den Rechner läuft es trotzdem.</span>';
+  $('setup-note').innerHTML = '';
   $('setup').hidden = false;
 }
 
@@ -1233,21 +1665,19 @@ $('setup-go').onclick = async () => {
   drawArrow(null);
 
   if (opp === 'online') {
-    if (!API_OK) { alert('Bitte zuerst die Worker-Adresse in index.html eintragen.'); return; }
+
     try {
-      const room = await createRoom({ minutes, increment, hostColor: color });
-      S.myColor = room.hostColor;
-      joinRoom(room.room);
-      showShare(room.room);
-      log('Raum ' + room.room + ' angelegt.', 'b');
+      const code = await startOnline({ minutes, increment, hostColor: color });
+      showShare(code);
+      log('Raum ' + code + ' angelegt. Schick den Link deinem Gegner.', 'b');
     } catch (e) {
-      alert('Raum konnte nicht angelegt werden: ' + e.message);
-      log('Fehler beim Anlegen: ' + e.message, 'r');
+      alert('Raum konnte nicht geoeffnet werden: ' + e.message);
+      log('Fehler beim Oeffnen: ' + e.message, 'r');
     }
     return;
   }
 
-  if (S.ws) { try { S.ws.close(); } catch {} S.ws = null; }
+  netClose(); Room = null;
   S.room = null; S.serverOffset = 0;
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   $('s-room').textContent = 'raum: –';
@@ -1266,9 +1696,14 @@ $('setup-go').onclick = async () => {
 };
 
 function shareLink(code) {
-  // ?api= mitnehmen, damit Testlinks auch ohne fest eingetragenen Worker gehen
-  const keep = qs.get('api') ? '?api=' + encodeURIComponent(qs.get('api')) : '';
-  return location.origin + location.pathname + keep + '#' + code;
+  // Beim Testen gesetzte Relay-/Broker-Adressen mitnehmen, damit der Gast
+  // auf derselben Infrastruktur landet wie der Host.
+  const keep = [];
+  for (const k of ['relay', 'broker', 'fallback']) {
+    if (qs.get(k)) keep.push(k + '=' + encodeURIComponent(qs.get(k)));
+  }
+  const q = keep.length ? '?' + keep.join('&') : '';
+  return location.origin + location.pathname + q + '#' + code + '-' + S.secret;
 }
 function showShare(code) {
   $('share-code').textContent = code;
@@ -1351,18 +1786,28 @@ $('btn-sound').textContent = 'ton: ' + (S.sound ? 'an' : 'aus');
 $('btn-sound').classList.toggle('on', S.sound);
 
 refreshAll();
-log('retro-chess bereit. ' + (API_OK ? 'Worker: ' + API : 'Kein Worker eingetragen – nur lokal spielbar.'), API_OK ? 'b' : 'y');
+log('retro-chess bereit. Online laeuft ohne Server, direkt zwischen den Browsern.', 'b');
 
+// Einladungslink: #RAUM-GEHEIMNIS. Das Geheimnis steht hinter dem #, wird
+// also von keinem Browser an irgendeinen Server geschickt.
 const hash = location.hash.replace(/^#/, '').toUpperCase();
-if (/^[A-Z2-9]{5}$/.test(hash)) {
-  if (!API_OK) alert('Dieser Link braucht einen laufenden Worker. Trage DEFAULT_API in index.html ein.');
-  else { log('Trete Raum ' + hash + ' bei…', 'b'); joinRoom(hash); }
+const m = /^([A-Z2-9]{5})-([A-Z2-9]{14})$/.exec(hash);
+if (m) {
+  log('Trete Raum ' + m[1] + ' bei…', 'b');
+  joinOnline(m[1], m[2]).catch(e => {
+    alert('Beitritt fehlgeschlagen: ' + e.message);
+    log('Beitritt fehlgeschlagen: ' + e.message, 'r');
+    openSetup();
+  });
+} else if (/^[A-Z2-9]{5}$/.test(hash)) {
+  alert('Dieser Link ist unvollstaendig – es fehlt der Teil nach dem Bindestrich. Lass ihn dir nochmal schicken.');
+  openSetup();
 } else {
   openSetup();
 }
 
 // Fuer die Konsole, falls du mal von Hand nachhelfen willst
-window.RC = { S, engine, Chess };
+window.RC = { S, engine, Chess, doMove, Net, path: () => Net.path };
 </script>
 </body>
 </html>

@@ -4,93 +4,76 @@ Online-Schach im Look eines X11-Dateimanagers von 1998. Zwei Geräte spielen
 über einen Einladungslink gegeneinander, ein eingebauter Stockfish gibt auf
 Wunsch Tipps auf Deutsch.
 
+**Kein Server, kein Konto, nichts zu deployen.** Die Seite liegt statisch auf
+GitHub Pages, die Partie lebt in den beiden Browsern.
+
 ```
-┌─ Repo-Root ─────────────┐        ┌─ worker/ ───────────────┐
-│ index.html   das Spiel  │◄─ WS ─►│ Cloudflare Worker       │
-│ vendor/      chess.js   │        │  + Durable Object       │
-│ engine/      Stockfish  │        │  = eine Partie pro Raum │
-└─ GitHub Pages, statisch ┘        └─ Regeln, Uhr, Verteilung ┘
+┌─ Browser A (Host) ──────┐                    ┌─ Browser B (Gast) ──┐
+│ Spielleitung: Regeln,   │◄── WebRTC direkt ──►│ zeigt an, schickt   │
+│ Uhr, Remis, Revanche    │    (Nostr-Relays    │ Zugwünsche          │
+│ index.html + chess.js   │     nur zum         │                     │
+│ Stockfish für Tipps     │     Kennenlernen)   │                     │
+└─────────────────────────┘                    └─────────────────────┘
+             ╲                                        ╱
+              ╲── Rückfall: öffentliches MQTT-Relay ──╱
+                  (nur wenn WebRTC nicht durchkommt,
+                   Nutzlast AES-GCM-verschlüsselt)
 ```
 
-Auf deinem Rechner läuft dauerhaft **nichts**. Die Seite liegt statisch auf
-GitHub Pages, die Partie lebt für maximal 24 Stunden in einem Cloudflare
-Durable Object und verschwindet danach von selbst.
+---
+
+## Wie die Verbindung zustande kommt
+
+1. **Direkt.** Trystero verabredet über öffentliche Nostr-Relays eine
+   WebRTC-Verbindung zwischen den beiden Browsern. Danach laufen die Züge von
+   Gerät zu Gerät, über niemandes Server. Die Relays sehen nur die
+   Kontaktaufnahme, und auch die ist mit dem Linkgeheimnis verschlüsselt.
+2. **Rückfall aufs Relay.** Kommt binnen neun Sekunden keine Direktverbindung
+   zustande — symmetrisches NAT, strenge Mobilfunknetze, abgeschaltetes
+   WebRTC —, schaltet das Spiel auf einen öffentlichen MQTT-Broker um. Ein
+   Halbzug sind rund 40 Byte; das fällt beim Schach nicht auf. Der Broker
+   bekommt nur Chiffrat zu sehen.
+
+Der Schlüssel steht hinter dem `#` im Einladungslink. Dieser Teil einer URL
+wird von keinem Browser an irgendeinen Server geschickt — weder an GitHub
+Pages, noch an ein Relay, noch an den Broker.
+
+Die Statuszeile oben zeigt jederzeit, welcher Weg gerade trägt:
+`verbindung: direkt` oder `verbindung: relay`.
 
 ---
 
 ## Was drin ist
 
-* **Retro-Optik** – Pixelfiguren (16×16, von Hand gesetzt), Terminal-Statuszeile,
-  kantige Rahmen, 8-Bit-Töne aus dem WebAudio-Oszillator. Keine Schriftart,
-  kein Bild, kein CDN wird nachgeladen.
+* **Retro-Optik** – Pixelfiguren (24×24, von Hand gesetzt und gespiegelt),
+  Terminal-Statuszeile, kantige Rahmen, 8-Bit-Töne aus dem
+  WebAudio-Oszillator. Keine Schriftart, kein Bild, kein CDN wird nachgeladen.
 * **Drei Spielarten** – online über Link, gegen den Rechner (fünf Stufen),
   oder zu zweit am selben Gerät.
 * **Tipps, an- und abschaltbar** – Bewertungsbalken, gelber Vorschlagspfeil,
   Warnung bei ungedeckten Figuren und Patzererkennung nach jedem Zug
   („Das war ein Fehler (−2,4)"). Knopf `tipps: an/aus` oder Taste `h`.
-* **Schachuhr** – der Server führt sie, nicht der Browser. Wer die Verbindung
-  verliert, verliert trotzdem Zeit; Reconnect stellt alles wieder her.
-* **Server-Schiedsrichter** – jeder Zug wird im Worker mit chess.js geprüft.
-  Ein manipulierter Client kann nicht schummeln.
+* **Schachuhr** – der Host führt sie. Wer die Verbindung verliert, verliert
+  trotzdem Zeit; ein Reconnect über denselben Link stellt alles wieder her.
+* **Der Host ist Schiedsrichter** – jeder Zug wird bei ihm mit chess.js
+  geprüft. Ein manipulierter Gast-Client kann nicht schummeln. Umgekehrt
+  vertraust du dem Host, so wie ihr euch beim Brett auch vertraut.
 
 Tastatur: `f` dreht das Brett, `h` fragt einen Tipp an, `Esc` schließt Dialoge.
 
 ---
 
-## Aufbauen – drei Schritte
+## Aufbauen – ein Schritt
 
-### 1. Den Worker zu Cloudflare schicken
-
-Du brauchst einen kostenlosen Cloudflare-Account. Durable Objects sind seit
-April 2025 im Free Plan enthalten, mit SQLite als Speicher – genau das nutzt
-die `wrangler.toml`.
-
-```bash
-cd worker
-npm install
-npx wrangler login          # öffnet den Browser
-npx wrangler deploy
-```
-
-Am Ende steht dort eine Adresse wie
+Im Repo unter **Settings → Pages** als Source `Deploy from a branch` wählen,
+Branch `main`, Ordner `/ (root)`, speichern. Nach ein bis zwei Minuten läuft
+das Spiel unter
 
 ```
-https://retro-chess.dein-name.workers.dev
+https://planschi-tech.github.io/chess/
 ```
 
-Die brauchst du gleich.
-
-### 2. Die Adresse ins Spiel eintragen
-
-In `index.html`, ziemlich weit oben im `<script type="module">`:
-
-```js
-const DEFAULT_API = 'https://retro-chess.DEIN-SUBDOMAIN.workers.dev';
-```
-
-Ersetze die Zeile durch deine echte Worker-Adresse. Das ist die einzige
-Stelle, die du anfassen musst.
-
-### 3. Auf GitHub Pages legen
-
-Im Ordner `C:\Users\phbla\Desktop\chess` einmal:
-
-```bash
-git init -b main
-git add -A
-git commit -m "retro-chess: Online-Schach im Retro-Look mit Stockfish-Tipps"
-git remote add origin https://github.com/Planschi-tech/chess.git
-git push -u origin main
-```
-
-Dann im Repo unter **Settings → Pages** als Quelle `main` / `/ (root)`
-auswählen. Das Spiel liegt im Root, der Worker daneben in `worker/` — Pages
-liefert den einfach mit aus, was harmlos ist, da dort keine Geheimnisse
-stehen. Nach ein, zwei Minuten läuft das Spiel unter
-
-```
-https://DEIN-NAME.github.io/retro-chess/
-```
+Das war alles. Kein Backend, keine Anmeldung, keine Schlüssel einzutragen.
 
 Die Engine ist 7,3 MB groß und liegt mit im Repo – das ist Absicht. Sie muss
 vom selben Server kommen wie die Seite, sonst blockiert der Browser den
@@ -100,57 +83,69 @@ Web Worker. Git LFS brauchst du nicht, das Limit liegt bei 100 MB pro Datei.
 
 ## Spielen
 
-`neue partie` → `online` → Bedenkzeit wählen → `los`. Es erscheint ein Link
-der Form `…/retro-chess/#K7F2Q`. Den schickst du dem Gegner. Sobald er ihn
-öffnet, startet die Partie; wer den Raum angelegt hat, ist der Host und
-bekommt die gewählte Farbe.
+`neue partie` → `online` → Farbe und Bedenkzeit wählen → `los`. Es erscheint
+ein Link der Form `…/chess/#K7F2Q-8XQM4VZP2RTC`. Den schickst du dem Gegner.
+Sobald er ihn öffnet, startet die Partie; wer den Raum angelegt hat, ist der
+Host und bekommt die gewählte Farbe.
 
-Der Raumcode steht auch in der Adresszeile. Wer die Seite neu lädt oder das
-Handy sperrt, kommt über denselben Link an denselben Platz zurück – der
-Browser merkt sich die Spielerkennung in `localStorage`.
+Der Link muss **vollständig** ankommen, samt dem Teil hinter dem Bindestrich —
+das ist der Schlüssel. Manche Messenger kürzen lange Links in der Vorschau;
+der Knopf `link kopieren` legt immer die ganze Adresse in die Zwischenablage.
+
+Wer die Seite neu lädt oder das Handy sperrt, kommt über denselben Link an
+denselben Platz zurück – der Browser merkt sich die Spielerkennung in
+`localStorage`.
+
+Solange der Host-Tab zu ist, ruht die Partie. Das ist der Preis dafür, dass
+niemandes Server mitläuft.
 
 ---
 
 ## Was das kostet
 
-Nichts, solange du nicht in ganz andere Größenordnungen kommst. Der freie
-Cloudflare-Plan deckt 100 000 Worker-Anfragen pro Tag ab; eine Schachpartie
-braucht davon eine Handvoll, weil die Züge über eine offene WebSocket-Leitung
-laufen. Zwischen zwei Zügen schläft das Durable Object dank
-WebSocket-Hibernation und kostet keine Rechenzeit. GitHub Pages ist für
-öffentliche Repos ohnehin gratis.
+Nichts. GitHub Pages ist für öffentliche Repos gratis, die Nostr-Relays und
+der MQTT-Broker sind öffentliche Infrastruktur ohne Anmeldung, und im
+Normalfall reden die beiden Browser ohnehin direkt miteinander.
 
 ---
 
 ## Testen
 
-```bash
-# Backend: Narrenmatt, Uhr, Reconnect, Revanche, Raum voll
-cd worker
-npx wrangler dev &
-node test-game.mjs
+Zu zweit auf zwei Geräten testen ist der ehrlichste Weg. Für die Werkbank
+gibt es drei Parameter:
 
-# Frontend lokal, gegen den lokalen Worker:
-cd ..
-python3 -m http.server 8080
-# dann im Browser:
-# http://127.0.0.1:8080/index.html?api=http://127.0.0.1:8787
+```
+?relay=wss://…      andere Nostr-Relays, kommagetrennt
+?broker=wss://…     anderer MQTT-Broker
+?fallback=1500      früher aufs Relay umschalten (Millisekunden)
 ```
 
-Der Parameter `?api=` überschreibt die eingebaute Worker-Adresse und bleibt
-im Einladungslink erhalten – so kannst du zu zweit testen, bevor irgendetwas
-deployed ist.
+Alle drei bleiben im Einladungslink erhalten, damit der Gast auf derselben
+Infrastruktur landet. `?fallback=1` erzwingt praktisch den Relay-Weg — so
+lässt sich der Rückfall prüfen, ohne das Netz zu manipulieren.
+
+Lokal:
+
+```bash
+python3 -m http.server 8080
+# http://127.0.0.1:8080/
+```
+
+Wichtig beim Testen am selben Rechner: zwei **getrennte** Browserprofile oder
+ein Inkognito-Fenster nehmen. Zwei normale Tabs teilen sich den
+`localStorage` und damit die Spielerkennung — der Host hält den zweiten Tab
+dann für sich selbst und gibt ihm dieselbe Farbe.
 
 ---
 
 ## Aufbau der Dateien
 
 ```
-index.html          alles: Optik, Brett, Netzwerk, Tipplogik (~1200 Zeilen)
-vendor/             chess.js 1.4 – Regelwerk (BSD-2)
-engine/             Stockfish 18 lite, Single-Thread-WASM (GPLv3)
-worker/src/index.js Worker + Durable Object GameRoom
-worker/test-game.mjs Integrationstest für das Backend
+index.html            alles: Optik, Brett, Netz, Spielleitung, Tipps
+vendor/chess.js       Regelwerk (BSD-2)
+vendor/trystero.js    WebRTC-Verabredung über Nostr (MIT)
+vendor/mqtt.js        Relay-Rückfall, wird nur bei Bedarf nachgeladen (MIT)
+engine/               Stockfish 18 lite, Single-Thread-WASM (GPLv3)
 ```
 
 Warum der Single-Thread-Build: die Mehrkern-Variante braucht
@@ -163,4 +158,4 @@ setzen. Die Single-Thread-Version spielt trotzdem weit über Meisterstärke.
 Stockfish steht unter der **GPLv3** (`engine/STOCKFISH-LICENSE-GPLv3.txt`).
 Wenn du das Spiel öffentlich weitergibst, gilt das für das Gesamtwerk mit –
 Quelltext offenlegen genügt, und der liegt bei GitHub Pages ohnehin offen.
-chess.js steht unter BSD-2-Clause.
+chess.js steht unter BSD-2-Clause, Trystero und MQTT.js unter MIT.
