@@ -12,14 +12,29 @@
    Kein Font-Download, keine Rundungen, keine Schatten.
    ===================================================================== */
 :root{
-  --bg:#1c1c1c;        --panel:#2b2b2b;      --panel2:#232323;
-  --line:#4a4a4a;      --line-hi:#6d6d6d;    --line-lo:#111;
-  --fg:#d6d6d6;        --dim:#8b8b8b;
-  --green:#5ee000;     --green-d:#2d5a00;    --green-m:#4a7a1a;
-  --yellow:#e8c547;    --blue:#6ea8ff;       --red:#ff4d3d;
-  --sq-l:#5f8f28;      --sq-d:#2d5a00;
-  --sel:#c8a400;       --last:#7a6a00;
+  --bg:#1c1c1c;      --panel:#2b2b2b;    --panel2:#232323;   --ink:#101010;
+  --field:#141414;   --hover:#383838;    --edge:#000000;
+  --line:#4a4a4a;    --line-hi:#6d6d6d;  --line-lo:#111111;
+  --fg:#d6d6d6;      --dim:#8b8b8b;      --off:#5a5a5a;      --clockfg:#8f8f8f;
+  --accent:#5ee000;  --accent-d:#2d5a00; --accent-m:#4a7a1a; --on-fg:#dfffcf;
+  --yellow:#e8c547;  --blue:#6ea8ff;     --red:#ff4d3d;      --dot:#555555;
+  --sq-l:#5f8f28;    --sq-d:#2d5a00;     --sel:#c8a400;      --last:#7a6a00;
+  --arrow:#e8c547;   --evalfill:#dcdcd0;
+  --shade:rgba(0,0,0,.42);  --coord:rgba(255,255,255,.35);  --veil:rgba(0,0,0,.78);
   --mono:"DejaVu Sans Mono","Liberation Mono","Courier New",Consolas,monospace;
+}
+
+/* Coco -- dieselben Kanten, andere Farbwelt. Nur Werte, keine neuen Regeln. */
+[data-theme="coco"]{
+  --bg:#241820;      --panel:#3a2530;    --panel2:#2e1d27;   --ink:#1b1119;
+  --field:#1f1520;   --hover:#4b3040;    --edge:#160d13;
+  --line:#6b4356;    --line-hi:#9a6580;  --line-lo:#160d13;
+  --fg:#f6dce8;      --dim:#c295ab;      --off:#7d5a6b;      --clockfg:#c78fa8;
+  --accent:#ff6fb5;  --accent-d:#7a1f47; --accent-m:#c04a86; --on-fg:#ffe6f2;
+  --yellow:#ffcf6b;  --blue:#c79bff;     --red:#ff5c7a;      --dot:#6b4356;
+  --sq-l:#f0b9d4;    --sq-d:#b3567f;     --sel:#ffd93d;      --last:#8a5bd6;
+  --arrow:#ffd93d;   --evalfill:#ffe3f0;
+  --shade:rgba(60,10,35,.40);  --coord:rgba(255,255,255,.45);  --veil:rgba(30,8,20,.80);
 }
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
@@ -34,23 +49,23 @@ body{-webkit-text-size-adjust:100%;}
 #topbar{background:var(--panel);border-bottom:1px solid var(--line);
   padding:6px 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
 #topbar .sep{color:var(--line);}
-#statline{padding:4px 10px;color:var(--dim);border-bottom:1px solid #000;
+#statline{padding:4px 10px;color:var(--dim);border-bottom:1px solid var(--edge);
   background:var(--panel2);font-size:12px;white-space:nowrap;overflow-x:auto;}
-#statline b{color:var(--green);font-weight:normal;}
+#statline b{color:var(--accent);font-weight:normal;}
 #statline .warn{color:var(--yellow);}
 #statline .bad{color:var(--red);}
 
 /* --- Buttons -------------------------------------------------------- */
-button,.btn{font-family:var(--mono);font-size:13px;color:var(--fg);
+button{font-family:var(--mono);font-size:13px;color:var(--fg);
   background:var(--panel);padding:3px 10px;cursor:pointer;
   border:2px solid;border-color:var(--line-hi) var(--line-lo) var(--line-lo) var(--line-hi);}
-button:hover:not(:disabled){background:#383838;}
+button:hover:not(:disabled){background:var(--hover);}
 button:active:not(:disabled){border-color:var(--line-lo) var(--line-hi) var(--line-hi) var(--line-lo);}
-button:disabled{color:#5a5a5a;cursor:default;}
-button.on{background:var(--green-d);color:#dfffcf;}
+button:disabled{color:var(--off);cursor:default;}
+button.on{background:var(--accent-d);color:var(--on-fg);}
 button.warn{color:var(--yellow);}
 button.danger{color:var(--red);}
-input,select{font-family:var(--mono);font-size:13px;background:#141414;color:var(--fg);
+input,select{font-family:var(--mono);font-size:13px;background:var(--field);color:var(--fg);
   padding:3px 6px;border:2px solid;border-color:var(--line-lo) var(--line-hi) var(--line-hi) var(--line-lo);}
 
 /* --- Grundraster ---------------------------------------------------- */
@@ -59,18 +74,18 @@ input,select{font-family:var(--mono);font-size:13px;background:#141414;color:var
 #center{flex:0 1 auto;display:flex;flex-direction:column;gap:8px;align-items:center;}
 #right{flex:1 1 260px;min-width:240px;display:flex;flex-direction:column;gap:10px;}
 .panel{background:var(--panel);padding:8px;}
-.panel h2{margin:0 0 6px;font-size:12px;font-weight:normal;color:var(--green);
+.panel h2{margin:0 0 6px;font-size:12px;font-weight:normal;color:var(--accent);
   text-transform:uppercase;letter-spacing:1px;border-bottom:1px solid var(--line);padding-bottom:3px;}
 
 /* --- Uhren ---------------------------------------------------------- */
 .clock{display:flex;justify-content:space-between;align-items:center;
-  background:#101010;padding:6px 10px;margin-bottom:6px;}
+  background:var(--ink);padding:6px 10px;margin-bottom:6px;}
 .clock .who{color:var(--dim);font-size:12px;}
-.clock .t{font-size:26px;letter-spacing:2px;color:#8f8f8f;}
-.clock.active .t{color:var(--green);}
+.clock .t{font-size:26px;letter-spacing:2px;color:var(--clockfg);}
+.clock.active .t{color:var(--accent);}
 .clock.low .t{color:var(--red);}
-.clock .dot{display:inline-block;width:8px;height:8px;background:#555;margin-right:6px;vertical-align:1px;}
-.clock .dot.live{background:var(--green);}
+.clock .dot{display:inline-block;width:8px;height:8px;background:var(--dot);margin-right:6px;vertical-align:1px;}
+.clock .dot.live{background:var(--accent);}
 
 /* --- Brett ---------------------------------------------------------- */
 #boardwrap{position:relative;}
@@ -80,55 +95,55 @@ input,select{font-family:var(--mono);font-size:13px;background:#141414;color:var
   background-repeat:no-repeat;image-rendering:pixelated;cursor:pointer;}
 .sq.l{background-color:var(--sq-l);} .sq.d{background-color:var(--sq-d);}
 .sq.sel{box-shadow:inset 0 0 0 3px var(--sel);}
-.sq.lastfrom,.sq.lastto{box-shadow:inset 0 0 0 3px var(--last);}
+.sq.last{box-shadow:inset 0 0 0 3px var(--last);}
 .sq.check{box-shadow:inset 0 0 0 3px var(--red);}
 .sq .hint{position:absolute;left:50%;top:50%;width:26%;height:26%;margin:-13% 0 0 -13%;
-  background:rgba(0,0,0,.42);pointer-events:none;}
+  background:var(--shade);pointer-events:none;}
 .sq.cap .hint{width:100%;height:100%;margin:-50% 0 0 -50%;background:none;
-  box-shadow:inset 0 0 0 4px rgba(0,0,0,.42);}
-.sq .coord{position:absolute;font-size:9px;color:rgba(255,255,255,.35);pointer-events:none;}
+  box-shadow:inset 0 0 0 4px var(--shade);}
+.sq .coord{position:absolute;font-size:9px;color:var(--coord);pointer-events:none;}
 .sq .coord.f{right:2px;bottom:0;} .sq .coord.r{left:2px;top:0;}
-#arrow{position:absolute;inset:0;pointer-events:none;}
+#arrow{position:absolute;inset:0;pointer-events:none;color:var(--arrow);}
 
 /* --- Bewertungsbalken ------------------------------------------------ */
-#evalbar{width:min(78vw,560px);height:16px;background:#111;position:relative;overflow:hidden;}
-#evalfill{position:absolute;left:0;top:0;bottom:0;width:50%;background:#dcdcd0;transition:width .25s;}
-#evaltext{position:absolute;right:4px;top:0;font-size:11px;color:var(--green);line-height:16px;
-  text-shadow:0 0 3px #000;}
+#evalbar{width:min(78vw,560px);height:16px;background:var(--ink);position:relative;overflow:hidden;}
+#evalfill{position:absolute;left:0;top:0;bottom:0;width:50%;background:var(--evalfill);transition:width .25s;}
+#evaltext{position:absolute;right:4px;top:0;font-size:11px;color:var(--accent);line-height:16px;
+  text-shadow:0 0 3px var(--edge);}
 
 /* --- Zugliste / Log --------------------------------------------------- */
-#movelist{background:#101010;height:190px;overflow-y:auto;padding:4px 6px;font-size:13px;}
+#movelist{background:var(--ink);height:190px;overflow-y:auto;padding:4px 6px;font-size:13px;}
 #movelist .row{display:flex;gap:6px;}
 #movelist .n{color:var(--dim);width:28px;text-align:right;flex:0 0 28px;}
 #movelist .m{width:62px;cursor:default;}
-#movelist .m.now{color:var(--green);}
-#log{background:#101010;height:120px;overflow-y:auto;padding:4px 6px;font-size:12px;color:var(--dim);}
-#log .t{color:var(--green);} #log .y{color:var(--yellow);} #log .r{color:var(--red);}
+#movelist .m.now{color:var(--accent);}
+#log{background:var(--ink);height:120px;overflow-y:auto;padding:4px 6px;font-size:12px;color:var(--dim);}
+#log .t{color:var(--accent);} #log .y{color:var(--yellow);} #log .r{color:var(--red);}
 #log .b{color:var(--blue);}
 
 /* --- Tipp-Kasten ------------------------------------------------------ */
-#tipbox{background:#101010;padding:8px;min-height:76px;font-size:13px;}
+#tipbox{background:var(--ink);padding:8px;min-height:76px;font-size:13px;}
 #tipbox .head{color:var(--yellow);}
-#tipbox .best{color:var(--green);}
+#tipbox .best{color:var(--accent);}
 #tipbox .bad{color:var(--red);}
 #tipbox .muted{color:var(--dim);}
 
 /* --- Overlays --------------------------------------------------------- */
-.overlay{position:fixed;inset:0;background:rgba(0,0,0,.78);display:flex;
+.overlay{position:fixed;inset:0;background:var(--veil);display:flex;
   align-items:center;justify-content:center;z-index:50;padding:14px;}
 .overlay[hidden]{display:none;}
 .dialog{background:var(--panel);padding:0;max-width:460px;width:100%;}
-.dialog .title{background:var(--green-d);color:#e8ffd8;padding:4px 8px;font-size:13px;}
+.dialog .title{background:var(--accent-d);color:var(--on-fg);padding:4px 8px;font-size:13px;}
 .dialog .body{padding:12px;display:flex;flex-direction:column;gap:10px;}
 .dialog .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
 .dialog label{color:var(--dim);font-size:12px;min-width:96px;}
 #linkbox{width:100%;font-size:12px;}
-.kbd{background:#101010;padding:2px 6px;color:var(--green);}
+.kbd{background:var(--ink);padding:2px 6px;color:var(--accent);}
 .small{font-size:11px;color:var(--dim);}
-#promo .p{width:56px;height:56px;background:#3a3a3a;background-size:88%;
+#promo .p{width:56px;height:56px;background:var(--hover);background-size:88%;
   background-position:center;background-repeat:no-repeat;image-rendering:pixelated;cursor:pointer;
   border:2px solid;border-color:var(--line-hi) var(--line-lo) var(--line-lo) var(--line-hi);}
-#promo .p:hover{background-color:var(--green-d);}
+#promo .p:hover{background-color:var(--accent-d);}
 
 @media (max-width:900px){
   #wrap{flex-direction:column;align-items:stretch;padding:8px;gap:10px;}
@@ -159,6 +174,7 @@ input,select{font-family:var(--mono);font-size:13px;background:#141414;color:var
   <button id="btn-flip">brett drehen</button>
   <button id="btn-tips" class="on">tipps: an</button>
   <button id="btn-sound">ton: an</button>
+  <button id="btn-theme">Coco</button>
 </div>
 
 <div id="statline">
@@ -379,16 +395,24 @@ const SPRITES = {
     '.#oooooooooooooooooooo#.','.######################.','........................','........................'],
 };
 
-// Weiss: helle Fuellung + schwarzer Umriss. Schwarz: dunkle Fuellung +
-// hellem Umriss -- sonst verschwinden die Figuren auf dunkelgruenen Feldern.
+// Weiss: helle Fuellung + dunkler Umriss. Schwarz: dunkle Fuellung + hellem
+// Umriss -- sonst verschwinden die Figuren auf den dunklen Feldern.
 // 'o' ist der Schattenton (Licht von links oben) und gibt den Figuren Volumen.
-const PALETTE = {
-  w: { '#':'#0d0d0d', '+':'#f4f3e6', 'o':'#b2b1a0' },
-  b: { '#':'#e4e4d6', '+':'#2e2e2e', 'o':'#101010' },
+// Beide Umrisse muessen auf hellem UND dunklem Feld tragen.
+const PALETTES = {
+  retro: {
+    w: { '#':'#0d0d0d', '+':'#f4f3e6', 'o':'#b2b1a0' },
+    b: { '#':'#e4e4d6', '+':'#2e2e2e', 'o':'#101010' },
+  },
+  coco: {
+    w: { '#':'#5a1b3a', '+':'#fff2f7', 'o':'#e2a8c6' },
+    b: { '#':'#ffdcea', '+':'#7a1f47', 'o':'#4a1029' },
+  },
 };
 
 const SPRITE_URL = {};
-(function buildSprites(){
+function buildSprites(theme) {
+  const pal = PALETTES[theme] || PALETTES.retro;
   for (const color of ['w','b']) {
     for (const type of Object.keys(SPRITES)) {
       const cv = document.createElement('canvas');
@@ -396,7 +420,7 @@ const SPRITE_URL = {};
       const cx = cv.getContext('2d');
       SPRITES[type].forEach((row, y) => {
         [...row].forEach((ch, x) => {
-          const col = PALETTE[color][ch];
+          const col = pal[color][ch];
           if (!col) return;
           cx.fillStyle = col;
           cx.fillRect(x, y, 1, 1);
@@ -405,7 +429,7 @@ const SPRITE_URL = {};
       SPRITE_URL[color + type] = `url("${cv.toDataURL()}")`;
     }
   }
-})();
+}
 
 /* =====================================================================
    3. Ton  (acht Bit, ohne Dateien)
@@ -454,11 +478,11 @@ const S = {
   serverOffset: 0,
   room: null, secret: null, rtt: null,
   playerId: null,
-  tips: true, sound: true, arrow: true,
+  tips: true, sound: true, arrow: true, theme: 'retro',
+  lowWarned: { w: false, b: false },   // Zeitnot-Ton nur einmal je Seite
   cpuLevel: 8,
   lastEval: null,        // Bewertung vor dem letzten Zug (Weiss-Sicht, cp)
   thinking: false,
-  pendingPromo: null,
 };
 
 S.playerId = localStorage.getItem('rc.pid');
@@ -552,10 +576,10 @@ function renderBoard() {
 
     let cls = 'sq ' + (light ? 'l' : 'd');
     if (sq === S.sel) cls += ' sel';
-    if (S.lastMove && (sq === S.lastMove.from || sq === S.lastMove.to)) cls += ' lastfrom';
+    if (S.lastMove && (sq === S.lastMove.from || sq === S.lastMove.to)) cls += ' last';
     if (sq === kingSq) cls += ' check';
     const hit = S.legal.find(m => m.to === sq);
-    if (hit) cls += hit.captured ? ' cap' : '';
+    if (hit && hit.captured) cls += ' cap';
     el.className = cls;
 
     const p = game.get(sq);
@@ -611,7 +635,6 @@ function onSquareClick(ev) {
 }
 
 function askPromotion(from, to) {
-  S.pendingPromo = { from, to };
   const row = $('promo-row');
   row.textContent = '';
   const color = S.chess.turn();
@@ -651,13 +674,13 @@ function drawArrow(from, to) {
   const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
   line.setAttribute('x1', a.x + ux * 20); line.setAttribute('y1', a.y + uy * 20);
   line.setAttribute('x2', back.x);        line.setAttribute('y2', back.y);
-  line.setAttribute('stroke', '#e8c547'); line.setAttribute('stroke-width', '13');
+  line.setAttribute('stroke', 'currentColor'); line.setAttribute('stroke-width', '13');
   line.setAttribute('opacity', '.85');
 
   const tri = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
   tri.setAttribute('points',
     `${tip.x},${tip.y} ${back.x + px*20},${back.y + py*20} ${back.x - px*20},${back.y - py*20}`);
-  tri.setAttribute('fill', '#e8c547'); tri.setAttribute('opacity', '.85');
+  tri.setAttribute('fill', 'currentColor'); tri.setAttribute('opacity', '.85');
 
   svg.appendChild(line); svg.appendChild(tri);
 }
@@ -1051,8 +1074,8 @@ async function unseal(key, b64) {
 /* --- Transport -------------------------------------------------------- */
 
 const Net = {
-  code: null, secret: null, isHost: false, onMessage: null,
-  tr: null, trSend: null, selfId: null,
+  isHost: false, onMessage: null,
+  tr: null, trSend: null,
   peers: new Set(),          // direkt verbundene Trystero-Gegenstellen
   mqtt: null, relayPeers: new Set(), key: null, topic: null,
   path: 'aus',               // aus | direkt | relay
@@ -1070,7 +1093,7 @@ function setPath(p) {
 
 async function netOpen({ code, secret, isHost, onMessage }) {
   netClose();
-  Object.assign(Net, { code, secret, isHost, onMessage,
+  Object.assign(Net, { isHost, onMessage,
                        peers: new Set(), relayPeers: new Set(), path: 'aus' });
   Net.key   = await relayKey(secret);
   Net.topic = await relayTopic(secret);
@@ -1078,9 +1101,9 @@ async function netOpen({ code, secret, isHost, onMessage }) {
 
   // Browser ohne WebRTC -- abgeschaltet, Unternehmensrichtlinie, altes
   // Geraet -- duerfen hier nicht scheitern, sondern nehmen gleich das Relay.
-  let joinRoom, selfId;
+  let joinRoom;
   try {
-    ({ joinRoom, selfId } = await import('./vendor/trystero.js'));
+    ({ joinRoom } = await import('./vendor/trystero.js'));
     if (typeof RTCPeerConnection === 'undefined') throw new Error('kein WebRTC');
     new RTCPeerConnection().close();
   } catch (e) {
@@ -1088,7 +1111,6 @@ async function netOpen({ code, secret, isHost, onMessage }) {
     await startRelay();
     return;
   }
-  Net.selfId = selfId;
   // Das Passwort verschluesselt schon die Kontaktaufnahme ueber die Relays.
   let tr;
   try {
@@ -1590,8 +1612,16 @@ function renderClocks() {
        S.mode === 'cpu' && color !== S.myColor ? ' (rechner)' : '');
     el.querySelector('.t').textContent = S.untimed ? '∞' : fmtClock(ms);
     const active = S.status === 'playing' && S.chess.turn() === color;
+    const low = !S.untimed && ms != null && ms < 20000 && active;
     el.classList.toggle('active', active);
-    el.classList.toggle('low', !S.untimed && ms != null && ms < 20000 && active);
+    el.classList.toggle('low', low);
+    // einmaliger Piepser, wenn die eigene Zeit knapp wird
+    if (low && !S.lowWarned[color]) {
+      S.lowWarned[color] = true;
+      if (S.mode !== 'online' || color === S.myColor) Sound.low();
+    } else if (!low && ms != null && ms >= 20000) {
+      S.lowWarned[color] = false;
+    }
     const dot = el.querySelector('.dot');
     const online = S.mode !== 'online' || (S.present && S.present[color]);
     dot.classList.toggle('live', !!online);
@@ -1725,6 +1755,21 @@ $('btn-tips').onclick = () => {
   else { $('tipbox').innerHTML = '<span class="muted">Tipps sind ausgeschaltet.</span>'; drawArrow(null); $('evaltext').textContent = '–'; $('evalfill').style.width = '50%'; }
 };
 
+// Theme: aendert nur Farbwerte. Die Figuren liegen als Canvas-Sprites vor
+// und muessen darum neu gezeichnet werden.
+function applyTheme(name) {
+  S.theme = name === 'coco' ? 'coco' : 'retro';
+  document.documentElement.dataset.theme = S.theme;
+  $('btn-theme').classList.toggle('on', S.theme === 'coco');
+  buildSprites(S.theme);
+  renderBoard();   // der Umwandlungsdialog baut seine Figuren beim Oeffnen neu
+}
+
+$('btn-theme').onclick = () => {
+  applyTheme(S.theme === 'coco' ? 'retro' : 'coco');
+  localStorage.setItem('rc.theme', S.theme);
+};
+
 $('btn-sound').onclick = () => {
   S.sound = !S.sound;
   $('btn-sound').textContent = 'ton: ' + (S.sound ? 'an' : 'aus');
@@ -1780,6 +1825,7 @@ document.addEventListener('keydown', (e) => {
 
 S.tips  = localStorage.getItem('rc.tips')  !== '0';
 S.sound = localStorage.getItem('rc.sound') !== '0';
+applyTheme(localStorage.getItem('rc.theme'));   // baut zugleich die Sprites
 $('btn-tips').textContent = 'tipps: ' + (S.tips ? 'an' : 'aus');
 $('btn-tips').classList.toggle('on', S.tips);
 $('btn-sound').textContent = 'ton: ' + (S.sound ? 'an' : 'aus');
@@ -1807,7 +1853,7 @@ if (m) {
 }
 
 // Fuer die Konsole, falls du mal von Hand nachhelfen willst
-window.RC = { S, engine, Chess, doMove, Net, path: () => Net.path };
+window.RC = { S, engine, Chess, doMove, Net, refresh: refreshAll, path: () => Net.path };
 </script>
 </body>
 </html>
