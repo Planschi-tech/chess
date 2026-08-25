@@ -22,8 +22,23 @@ ankommen. `link kopieren` legt immer die ganze Adresse in die Zwischenablage.
 Daneben: gegen den Rechner (fünf Stufen) und zu zweit am selben Gerät.
 
 Tasten: `f` dreht das Brett, `h` fragt einen Tipp an, `Esc` schließt Dialoge.
-Der Knopf `Coco` schaltet auf eine rosa Farbwelt um, `tipps` blendet
-Bewertung, Vorschlagspfeil und Patzerwarnung ein und aus.
+Der Knopf `Coco` schaltet auf eine rosa Farbwelt um, `tipps` blendet die
+Hinweise ein und aus.
+
+## Was der Rechner erklärt
+
+Bei eingeschalteten Tipps steht im Kasten links nicht nur der Vorschlag,
+sondern auch warum: ob der Zug Material gewinnt, eine Figur aus dem Feuer
+holt, einen Doppelangriff aufstellt, deckt, entwickelt oder das Zentrum
+besetzt.
+
+Klickst du eine eigene Figur an, beurteilt er stattdessen diese Figur. Er
+sagt, ob sie im Feuer steht, gefesselt ist oder als einzige etwas deckt, und
+vergleicht ihren besten Zug mit dem besten Zug der Stellung — samt Angabe,
+wie viele Bauern der Unterschied ausmacht.
+
+Die Angaben stammen aus der Stellung und aus Stockfish, nicht aus
+vorformulierten Sätzen: was nicht auf dem Brett steht, wird nicht behauptet.
 
 ## Wie die Verbindung entsteht
 
